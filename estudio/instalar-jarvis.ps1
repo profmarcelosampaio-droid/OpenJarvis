@@ -6,7 +6,7 @@
 .DESCRIPTION
     Uso (PowerShell comum, sem precisar de administrador):
 
-      irm https://raw.githubusercontent.com/profmarcelosampaio-droid/OpenJarvis/main/estudio/instalar-jarvis.ps1 | iex
+      $f="$env:TEMP\instalar-jarvis.ps1"; irm https://raw.githubusercontent.com/profmarcelosampaio-droid/OpenJarvis/main/estudio/instalar-jarvis.ps1 -OutFile $f; powershell -ExecutionPolicy Bypass -File $f
 
     Ou, com o arquivo baixado:
 
@@ -39,6 +39,8 @@ function Ok   ($m) { Write-Host "[  ok  ] $m" -ForegroundColor Green }
 function Warn ($m) { Write-Host "[atenção] $m" -ForegroundColor Yellow }
 function Fail ($m) {
     Write-Host "[ erro ] $m" -ForegroundColor Red
+    Write-Host '         O registro completo está em jarvis-instalacao.txt, na Área de Trabalho.' -ForegroundColor Yellow
+    try { Stop-Transcript | Out-Null } catch { }
     throw [System.InvalidOperationException]::new([string] $m)
 }
 function Update-PathFromRegistry {
@@ -61,6 +63,10 @@ function Install-Winget ($id) {
     return ($LASTEXITCODE -eq 0)
 }
 
+# Registro completo da instalação na Área de Trabalho (para diagnóstico).
+$logFile = Join-Path ([System.Environment]::GetFolderPath('Desktop')) 'jarvis-instalacao.txt'
+try { Start-Transcript -Path $logFile -Force | Out-Null } catch { }
+
 Write-Host ''
 Write-Host '  J A R V I S   ·   instalação do estúdio' -ForegroundColor Red
 Write-Host '  Leva de 15 a 40 minutos na primeira vez (downloads grandes).' -ForegroundColor DarkGray
@@ -72,6 +78,36 @@ Write-Host ''
 $installRoot = if ($env:OPENJARVIS_HOME) { $env:OPENJARVIS_HOME } else { Join-Path $env:LOCALAPPDATA 'OpenJarvis' }
 $src = Join-Path $installRoot 'src'
 
+# ---------------------------------------------------------------------------
+# Preparação: ferramentas de compilação do Visual Studio (C++)
+# O OpenJarvis compila uma extensão nativa e para sem elas. Instalamos sozinhos.
+# ---------------------------------------------------------------------------
+function Test-MsvcLinker {
+    if (-not ${env:ProgramFiles(x86)}) { return $false }
+    $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
+    if (-not (Test-Path -LiteralPath $vswhere)) { return $false }
+    $found = Invoke-Native { & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -find 'VC\Tools\MSVC\**\bin\Host*\*\link.exe' 2>$null }
+    foreach ($l in @($found)) { if ($l -and (Test-Path -LiteralPath $l -PathType Leaf)) { return $true } }
+    return $false
+}
+Info 'Preparação: ferramentas de compilação do Visual Studio...'
+if (Test-MsvcLinker) {
+    Ok 'Ferramentas de compilação presentes'
+} else {
+    if (-not (Get-Command winget -ErrorAction SilentlyContinue)) {
+        Fail 'Falta o winget. Atualize o "Instalador de Aplicativos" na Microsoft Store e rode de novo.'
+    }
+    Warn 'Instalando as ferramentas de compilação do Visual Studio (2 a 6 GB; de 10 a 30 minutos).'
+    Warn 'O Windows vai pedir permissão de administrador: clique em SIM.'
+    Invoke-Native {
+        & winget install --id Microsoft.VisualStudio.2022.BuildTools --silent --accept-source-agreements --accept-package-agreements --override '--wait --quiet --norestart --add Microsoft.VisualStudio.Workload.VCTools --includeRecommended' 2>&1 | Out-Host
+    }
+    if (-not (Test-MsvcLinker)) {
+        Fail 'As ferramentas de compilação não terminaram de instalar. Reinicie o computador e rode este instalador de novo.'
+    }
+    Ok 'Ferramentas de compilação instaladas'
+}
+
 Info 'Etapa 1 de 6: OpenJarvis (Python, uv, Ollama e modelo de partida)...'
 $env:OPENJARVIS_REPO_URL = $Fork
 $env:OPENJARVIS_SKIP_SERVICE = '1'
@@ -81,9 +117,9 @@ $prev = $ProgressPreference; $ProgressPreference = 'SilentlyContinue'
 try {
     Invoke-WebRequest -Uri "$Raw/deploy/windows/install.ps1" -OutFile $official -UseBasicParsing
 } finally { $ProgressPreference = $prev }
-Invoke-Native { & powershell -NoProfile -ExecutionPolicy Bypass -File $official -SkipService }
+Invoke-Native { & powershell -NoProfile -ExecutionPolicy Bypass -File $official -SkipService 2>&1 | Out-Host }
 if ($LASTEXITCODE -ne 0) {
-    Fail 'O instalador do OpenJarvis parou. Leia a mensagem acima (em geral pede as ferramentas de compilação do Visual Studio), resolva e rode este instalador de novo.'
+    Fail 'O instalador do OpenJarvis parou. Mande para o Claude o arquivo jarvis-instalacao.txt da Área de Trabalho.'
 }
 Update-PathFromRegistry
 
@@ -229,3 +265,4 @@ Write-Host '  Tudo pronto. Dê dois cliques no atalho JARVIS da Área de Trabalh
 Write-Host '  Na primeira abertura, a interface instala o que falta e pode levar alguns minutos.' -ForegroundColor DarkGray
 Write-Host '  Para ouvir as respostas: Configurações da interface > Voz > ligar a saída de voz e a reprodução automática.' -ForegroundColor DarkGray
 Write-Host ''
+try { Stop-Transcript | Out-Null } catch { }

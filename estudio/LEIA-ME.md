@@ -21,7 +21,7 @@ você ouve ◄─ voz pt-BR (local) ◄─ resposta ◄────────�
 Abra o **PowerShell** (menu Iniciar → digite PowerShell) e cole:
 
 ```powershell
-irm https://raw.githubusercontent.com/profmarcelosampaio-droid/OpenJarvis/main/estudio/instalar-jarvis.ps1 | iex
+$f="$env:TEMP\instalar-jarvis.ps1"; irm https://raw.githubusercontent.com/profmarcelosampaio-droid/OpenJarvis/main/estudio/instalar-jarvis.ps1 -OutFile $f; powershell -ExecutionPolicy Bypass -File $f
 ```
 
 O instalador faz tudo sozinho e para quando precisar do senhor:
