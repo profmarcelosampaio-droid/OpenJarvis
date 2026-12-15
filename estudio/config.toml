@@ -1,0 +1,60 @@
+# JARVIS do Estúdio (OpenJarvis + Claude Code)
+# O instalador copia este arquivo para %USERPROFILE%\.openjarvis\config.toml.
+#
+# Como funciona:
+# - O OpenJarvis é o corpo: aplicativo, microfone, voz, conversa e histórico.
+# - O cérebro é o Claude Code (agente "claude_code"), trabalhando dentro do
+#   repositório do estúdio, com o CLAUDE.md, as skills e os agentes de lá.
+#   A pasta e as regras de trabalho vêm das variáveis OPENJARVIS_CLAUDE_*
+#   gravadas pelo instalador (ver LEIA-ME.md).
+# - O Ollama, com um modelo pequeno, só dá a partida no servidor.
+
+[engine]
+default = "ollama"
+
+[engine.ollama]
+host = "http://localhost:11434"
+
+[intelligence]
+default_model = "qwen3.5:2b"
+
+[agent]
+default_agent = "claude_code"
+# O Claude já consulta o cérebro do estúdio; a memória local fica de fora
+# para não misturar contexto.
+context_from_memory = false
+
+[server]
+host = "127.0.0.1"
+port = 8000
+agent = "claude_code"
+
+# Microfone (transcrição local, em português) e voz de resposta (Kokoro,
+# português do Brasil, voz masculina "pm_alex").
+[speech]
+backend = "faster-whisper"
+model = "small"
+language = "pt"
+device = "auto"
+compute_type = "int8"
+tts_backend = "kokoro"
+voice_id = "pm_alex"
+voice_speed = 1.05
+
+[system_prompt]
+timezone = "America/Sao_Paulo"
+
+# Mensagens por Telegram (opcional): crie um bot no @BotFather, cole o token
+# e o número do seu chat, e troque enabled para true.
+[channel]
+enabled = false
+default_agent = "claude_code"
+
+[channel.telegram]
+bot_token = ""
+allowed_chat_ids = ""
+
+# Privacidade: nada de estatísticas de uso enviadas para fora.
+[analytics]
+enabled = false
+choice_recorded = true

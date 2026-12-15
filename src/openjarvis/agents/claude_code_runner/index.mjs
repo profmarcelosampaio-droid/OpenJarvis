@@ -48,12 +48,28 @@ async function main() {
     process.env.ANTHROPIC_API_KEY = request.api_key;
   }
 
-  const options = { maxTurns: 30 };
+  const options = { maxTurns: request.max_turns > 0 ? request.max_turns : 30 };
   if (request.workspace) {
     options.cwd = request.workspace;
   }
   if (request.system_prompt) {
     options.systemPrompt = request.system_prompt;
+  } else if (request.append_system_prompt || request.setting_sources?.length) {
+    // Keep Claude Code's own system prompt (required for project CLAUDE.md)
+    // and add the deployment's instructions on top of it.
+    options.systemPrompt = { type: "preset", preset: "claude_code" };
+    if (request.append_system_prompt) {
+      options.systemPrompt.append = request.append_system_prompt;
+    }
+  }
+  if (request.setting_sources?.length) {
+    options.settingSources = request.setting_sources;
+  }
+  if (request.permission_mode) {
+    options.permissionMode = request.permission_mode;
+  }
+  if (request.continue_conversation && !request.session_id) {
+    options.continue = true;
   }
   if (request.allowed_tools?.length) {
     options.allowedTools = request.allowed_tools;

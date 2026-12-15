@@ -967,6 +967,80 @@ class TestIdentityPromptInjection:
         assert len(system_msgs) == 1
         assert system_msgs[0].content == "Be terse."
 
+    def test_stream_routes_through_agent_that_serves_streams(self):
+        """Agents with their own tool loop (claude_code) also answer the UI."""
+        from openjarvis.core.events import EventBus
+
+        captured: list = []
+        engine = _make_capturing_engine(captured)
+        agent = _make_agent(content="Às suas ordens, professor.")
+        agent._tools = []
+        agent.serves_streams = True
+        agent._engine = engine
+        client = TestClient(
+            create_app(
+                engine,
+                "test-model",
+                agent=agent,
+                bus=EventBus(),
+                config=_identity_config(),
+            )
+        )
+
+        resp = client.post(
+            "/v1/chat/completions",
+            json={
+                "model": "test-model",
+                "messages": [{"role": "user", "content": "Bom dia, Jarvis"}],
+                "stream": True,
+            },
+        )
+
+        assert resp.status_code == 200
+        streamed = ""
+        for line in resp.text.splitlines():
+            if not line.startswith("data: {"):
+                continue
+            payload = json.loads(line.removeprefix("data: "))
+            choices = payload.get("choices", [])
+            if choices and choices[0]["delta"].get("content"):
+                streamed += choices[0]["delta"]["content"]
+        assert streamed == "Às suas ordens, professor."
+        assert captured == []
+        agent.run.assert_called_once()
+
+    def test_stream_bypasses_toolless_agent_without_stream_support(self):
+        """Without tools or serves_streams, streaming stays on the engine."""
+        from openjarvis.core.events import EventBus
+
+        captured: list = []
+        engine = _make_capturing_engine(captured)
+        agent = _make_agent(content="agent answer")
+        agent._tools = []
+        agent.serves_streams = False
+        agent._engine = engine
+        client = TestClient(
+            create_app(
+                engine,
+                "test-model",
+                agent=agent,
+                bus=EventBus(),
+                config=_identity_config(),
+            )
+        )
+
+        resp = client.post(
+            "/v1/chat/completions",
+            json={
+                "model": "test-model",
+                "messages": [{"role": "user", "content": "hi"}],
+                "stream": True,
+            },
+        )
+
+        assert resp.status_code == 200
+        agent.run.assert_not_called()
+
     def test_stream_uses_grounded_agent_result_without_replay(self):
         """Regression for #734: web streaming emits the agent's final answer."""
         from openjarvis.core.events import EventBus

@@ -31,6 +31,30 @@ logger = logging.getLogger(__name__)
 _OUTPUT_START = "---OPENJARVIS_OUTPUT_START---"
 _OUTPUT_END = "---OPENJARVIS_OUTPUT_END---"
 
+# Optional environment overrides, so a deployment (for example a personal
+# "studio" assistant) can point the agent at a project and let it behave like
+# a full Claude Code session there: project CLAUDE.md, skills, subagents and
+# settings, a conversation that continues across turns, and longer jobs.
+# Every override is opt-in; without them the agent behaves as before.
+_ENV_WORKSPACE = "OPENJARVIS_CLAUDE_WORKSPACE"
+_ENV_TIMEOUT = "OPENJARVIS_CLAUDE_TIMEOUT"
+_ENV_SETTING_SOURCES = "OPENJARVIS_CLAUDE_SETTING_SOURCES"  # e.g. "user,project,local"
+_ENV_PERMISSION_MODE = "OPENJARVIS_CLAUDE_PERMISSION_MODE"  # e.g. "acceptEdits"
+_ENV_ALLOWED_TOOLS = "OPENJARVIS_CLAUDE_ALLOWED_TOOLS"  # comma-separated
+_ENV_APPEND_PROMPT_FILE = "OPENJARVIS_CLAUDE_APPEND_PROMPT_FILE"
+_ENV_MAX_TURNS = "OPENJARVIS_CLAUDE_MAX_TURNS"
+_ENV_CONTINUE = "OPENJARVIS_CLAUDE_CONTINUE"  # "1" continues the last conversation
+_PERMISSION_MODES = {"default", "acceptEdits", "plan", "bypassPermissions"}
+
+
+def _env_list(name: str) -> List[str]:
+    return [p.strip() for p in os.environ.get(name, "").split(",") if p.strip()]
+
+
+def _env_flag(name: str) -> bool:
+    return os.environ.get(name, "").strip().lower() in {"1", "true", "yes", "on"}
+
+
 # Path to the bundled runner source (relative to this module).
 # In editable installs this lives next to this file; in wheel installs
 # it is placed under _node_modules/ to avoid namespace package conflicts.
@@ -55,6 +79,9 @@ class ClaudeCodeAgent(BaseAgent):
 
     agent_id = "claude_code"
     accepts_tools = False
+    # The Agent SDK owns its own tool loop, so the server may route streaming
+    # chat requests (desktop UI) through this agent like a tool-bearing one.
+    serves_streams = True
     required_capabilities = ("code:execute", "file:read", "file:write")
     _default_temperature = 0.7
     _default_max_tokens = 1024
@@ -72,7 +99,7 @@ class ClaudeCodeAgent(BaseAgent):
         session_id: str = "",
         allowed_tools: Optional[List[str]] = None,
         system_prompt: str = "",
-        timeout: int = 300,
+        timeout: Optional[int] = None,
         capability_policy: Optional[Any] = None,
         rate_limiter: Optional[Any] = None,
         agent_id: Optional[str] = None,
@@ -88,12 +115,45 @@ class ClaudeCodeAgent(BaseAgent):
             agent_id=agent_id,
         )
         self._api_key = api_key or os.environ.get("ANTHROPIC_API_KEY", "")
-        self._workspace = workspace or os.getcwd()
+        self._workspace = (
+            workspace or os.environ.get(_ENV_WORKSPACE, "").strip() or os.getcwd()
+        )
         self._session_id = session_id
-        self._allowed_tools = allowed_tools
+        self._allowed_tools = allowed_tools or _env_list(_ENV_ALLOWED_TOOLS) or None
         self._system_prompt = system_prompt
+        if timeout is None:
+            try:
+                timeout = int(os.environ.get(_ENV_TIMEOUT, "") or 300)
+            except ValueError:
+                timeout = 300
         self._timeout = timeout
+        self._setting_sources = [
+            s
+            for s in _env_list(_ENV_SETTING_SOURCES)
+            if s in {"user", "project", "local"}
+        ]
+        mode = os.environ.get(_ENV_PERMISSION_MODE, "").strip()
+        self._permission_mode = mode if mode in _PERMISSION_MODES else ""
+        self._append_system_prompt = self._read_append_prompt()
+        self._continue = _env_flag(_ENV_CONTINUE)
+        try:
+            self._max_turns = max(0, int(os.environ.get(_ENV_MAX_TURNS, "") or 0))
+        except ValueError:
+            self._max_turns = 0
         self._node_executable = "node"
+
+    @staticmethod
+    def _read_append_prompt() -> str:
+        path = os.environ.get(_ENV_APPEND_PROMPT_FILE, "").strip()
+        if not path:
+            return ""
+        try:
+            return Path(path).expanduser().read_text(encoding="utf-8").strip()
+        except OSError as exc:
+            logger.warning(
+                "Could not read %s (%s): %s", _ENV_APPEND_PROMPT_FILE, path, exc
+            )
+            return ""
 
     # ------------------------------------------------------------------
     # Runner management
@@ -186,6 +246,11 @@ class ClaudeCodeAgent(BaseAgent):
             "allowed_tools": self._allowed_tools or [],
             "system_prompt": self._system_prompt,
             "session_id": self._session_id,
+            "setting_sources": self._setting_sources,
+            "permission_mode": self._permission_mode,
+            "append_system_prompt": self._append_system_prompt,
+            "continue_conversation": self._continue,
+            "max_turns": self._max_turns,
         }
 
         try:

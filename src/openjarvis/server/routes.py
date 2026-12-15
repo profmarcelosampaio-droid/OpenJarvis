@@ -165,7 +165,11 @@ async def chat_completions(request_body: ChatCompletionRequest, request: Request
     use_server_agent = (
         agent is not None
         and not request_body.tools
-        and (not request_body.stream or bool(getattr(agent, "_tools", None)))
+        and (
+            not request_body.stream
+            or bool(getattr(agent, "_tools", None))
+            or getattr(agent, "serves_streams", False) is True
+        )
     )
 
     # Inject memory context into messages before dispatching

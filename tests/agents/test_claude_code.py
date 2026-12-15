@@ -618,3 +618,102 @@ class TestClaudeCodeDefaults:
             result = agent.run("Hello")
 
         assert result.content == "ok"
+
+
+# ---------------------------------------------------------------------------
+# Environment overrides (personal studio deployments)
+# ---------------------------------------------------------------------------
+
+
+_ENV_NAMES = (
+    "OPENJARVIS_CLAUDE_WORKSPACE",
+    "OPENJARVIS_CLAUDE_TIMEOUT",
+    "OPENJARVIS_CLAUDE_SETTING_SOURCES",
+    "OPENJARVIS_CLAUDE_PERMISSION_MODE",
+    "OPENJARVIS_CLAUDE_ALLOWED_TOOLS",
+    "OPENJARVIS_CLAUDE_APPEND_PROMPT_FILE",
+    "OPENJARVIS_CLAUDE_CONTINUE",
+    "OPENJARVIS_CLAUDE_MAX_TURNS",
+)
+
+
+class TestClaudeCodeEnvOverrides:
+    @pytest.fixture(autouse=True)
+    def _clean_env(self, monkeypatch):
+        for name in _ENV_NAMES:
+            monkeypatch.delenv(name, raising=False)
+
+    @staticmethod
+    def _agent(**kwargs):
+        engine = MagicMock()
+        engine.engine_id = "mock"
+        return ClaudeCodeAgent(engine, "test-model", **kwargs)
+
+    @staticmethod
+    def _payload(agent):
+        output = _wrap_output({"content": "ok", "tool_results": [], "metadata": {}})
+        with (
+            patch.object(agent, "_ensure_runner", return_value="/fake/runner"),
+            patch("subprocess.run", return_value=_mock_proc(stdout=output)) as run,
+        ):
+            agent.run("Olá")
+        return json.loads(run.call_args.kwargs["input"]), run
+
+    def test_defaults_unchanged_without_env(self):
+        agent = self._agent()
+        payload, _ = self._payload(agent)
+        assert agent._timeout == 300
+        assert payload["setting_sources"] == []
+        assert payload["permission_mode"] == ""
+        assert payload["append_system_prompt"] == ""
+        assert payload["continue_conversation"] is False
+        assert payload["max_turns"] == 0
+        assert payload["allowed_tools"] == []
+
+    def test_env_configures_studio_session(self, monkeypatch, tmp_path):
+        prompt = tmp_path / "persona.md"
+        prompt.write_text("Responda em português.", encoding="utf-8")
+        monkeypatch.setenv("OPENJARVIS_CLAUDE_WORKSPACE", str(tmp_path))
+        monkeypatch.setenv("OPENJARVIS_CLAUDE_TIMEOUT", "3600")
+        monkeypatch.setenv(
+            "OPENJARVIS_CLAUDE_SETTING_SOURCES", "user, project,local,bogus"
+        )
+        monkeypatch.setenv("OPENJARVIS_CLAUDE_PERMISSION_MODE", "acceptEdits")
+        monkeypatch.setenv("OPENJARVIS_CLAUDE_ALLOWED_TOOLS", "Read,Bash")
+        monkeypatch.setenv("OPENJARVIS_CLAUDE_APPEND_PROMPT_FILE", str(prompt))
+        monkeypatch.setenv("OPENJARVIS_CLAUDE_CONTINUE", "1")
+        monkeypatch.setenv("OPENJARVIS_CLAUDE_MAX_TURNS", "200")
+
+        agent = self._agent()
+        payload, run = self._payload(agent)
+
+        assert agent._timeout == 3600
+        assert run.call_args.kwargs["timeout"] == 3600
+        assert payload["workspace"] == str(tmp_path)
+        assert payload["setting_sources"] == ["user", "project", "local"]
+        assert payload["permission_mode"] == "acceptEdits"
+        assert payload["allowed_tools"] == ["Read", "Bash"]
+        assert payload["append_system_prompt"] == "Responda em português."
+        assert payload["continue_conversation"] is True
+        assert payload["max_turns"] == 200
+
+    def test_explicit_arguments_win_over_env(self, monkeypatch):
+        monkeypatch.setenv("OPENJARVIS_CLAUDE_WORKSPACE", "/env/workspace")
+        monkeypatch.setenv("OPENJARVIS_CLAUDE_TIMEOUT", "3600")
+        agent = self._agent(workspace="/explicit", timeout=60)
+        assert agent._workspace == "/explicit"
+        assert agent._timeout == 60
+
+    def test_invalid_values_are_ignored(self, monkeypatch, tmp_path):
+        monkeypatch.setenv("OPENJARVIS_CLAUDE_TIMEOUT", "muito")
+        monkeypatch.setenv("OPENJARVIS_CLAUDE_PERMISSION_MODE", "tudo-liberado")
+        monkeypatch.setenv(
+            "OPENJARVIS_CLAUDE_APPEND_PROMPT_FILE", str(tmp_path / "nao-existe.md")
+        )
+        agent = self._agent()
+        assert agent._timeout == 300
+        assert agent._permission_mode == ""
+        assert agent._append_system_prompt == ""
+
+    def test_agent_serves_streams(self):
+        assert ClaudeCodeAgent.serves_streams is True
