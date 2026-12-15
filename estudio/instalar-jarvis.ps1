@@ -102,6 +102,19 @@ if (Test-MsvcLinker) {
     Invoke-Native {
         & winget install --id Microsoft.VisualStudio.2022.BuildTools --silent --accept-source-agreements --accept-package-agreements --override '--wait --quiet --norestart --add Microsoft.VisualStudio.Workload.VCTools --includeRecommended' 2>&1 | Out-Host
     }
+    # O winget pode devolver o controle enquanto o instalador do Visual Studio
+    # ainda trabalha em segundo plano. Esperamos até ele terminar (máx. 45 min).
+    $vsProcs = 'setup', 'vs_installer', 'vs_installershell', 'vs_setup_bootstrapper', 'vs_buildtools', 'vs_bootstrapper'
+    $deadline = (Get-Date).AddMinutes(45)
+    $idleSince = $null
+    while (-not (Test-MsvcLinker) -and (Get-Date) -lt $deadline) {
+        $busy = Get-Process -Name $vsProcs -ErrorAction SilentlyContinue
+        if ($busy) { $idleSince = $null }
+        elseif (-not $idleSince) { $idleSince = Get-Date }
+        elseif (((Get-Date) - $idleSince).TotalMinutes -ge 3) { break }
+        Info '  Aguardando o instalador do Visual Studio terminar...'
+        Start-Sleep -Seconds 20
+    }
     if (-not (Test-MsvcLinker)) {
         Fail 'As ferramentas de compilação não terminaram de instalar. Reinicie o computador e rode este instalador de novo.'
     }
